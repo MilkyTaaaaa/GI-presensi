@@ -170,25 +170,31 @@ func UpdateSiswa(c *fiber.Ctx) error {
     // Ambil id_sekolah dan nis dari parameter URL
     idSekolah, err := strconv.Atoi(c.Params("id_sekolah"))
     if err != nil {
+        log.Printf("Gagal parsing id_sekolah: %v", err)
         return c.Status(400).JSON(fiber.Map{"error": "ID Sekolah harus berupa angka"})
     }
-
+    
     nis, err := strconv.Atoi(c.Params("nis"))
     if err != nil {
+        log.Printf("Gagal parsing nis: %v", err)
         return c.Status(400).JSON(fiber.Map{"error": "NIS harus berupa angka"})
     }
 
     // Variabel untuk menyimpan data siswa
     var siswa models.Siswa
-
-    // Ambil data siswa dari form
     siswa.IDSekolah = idSekolah
+    siswa.NIS = nis  // Menyimpan NIS dari parameter ke struct siswa
 
+    // Debug untuk memeriksa apakah nilai NIS tersimpan dengan benar
+    log.Printf("ID Sekolah: %d, NIS: %d", siswa.IDSekolah, siswa.NIS)
+
+    // Ambil data siswa dari form-data
     // Konversi id_kelas jika ada
     idKelasStr := c.FormValue("id_kelas")
     if idKelasStr != "" {
         idKelas, err := strconv.Atoi(idKelasStr)
         if err != nil {
+            log.Printf("Gagal parsing id_kelas: %v", err)
             return c.Status(400).JSON(fiber.Map{"error": "ID Kelas harus berupa angka"})
         }
         siswa.IDKelas = &idKelas
@@ -201,39 +207,61 @@ func UpdateSiswa(c *fiber.Ctx) error {
     // Parsing tanggal lahir
     tglLahir, err := time.Parse("2006-01-02", c.FormValue("tanggal_lahir"))
     if err != nil {
+        log.Printf("Gagal parsing tanggal_lahir: %v", err)
         return c.Status(400).JSON(fiber.Map{"error": "Format tanggal lahir harus YYYY-MM-DD"})
     }
     siswa.TanggalLahir = tglLahir
 
     siswa.Alamat = c.FormValue("alamat")
 
-    tahunMasuk, err := strconv.Atoi(c.FormValue("tahun_masuk"))
-    if err != nil {
-        return c.Status(400).JSON(fiber.Map{"error": "Tahun Masuk harus berupa angka"})
+    tahunMasukStr := c.FormValue("tahun_masuk")
+    if tahunMasukStr != "" {
+        tahunMasuk, err := strconv.Atoi(tahunMasukStr)
+        if err != nil {
+            log.Printf("Gagal parsing tahun_masuk: %v", err)
+            return c.Status(400).JSON(fiber.Map{"error": "Tahun Masuk harus berupa angka"})
+        }
+        siswa.TahunMasuk = tahunMasuk
     }
-    siswa.TahunMasuk = tahunMasuk
 
     siswa.NomerOrtu = c.FormValue("no_ortu")
     siswa.NomerHP = c.FormValue("no_hp")
     siswa.Password = c.FormValue("password")
 
+    // Debug untuk melihat data siswa yang akan diupdate
+    log.Printf("Data siswa yang diterima: %+v", siswa)
+
     // Query untuk mengupdate data siswa
     query := `
         UPDATE siswa 
-        SET id_kelas = $1, nis = $2, nama = $3, jenis_kelamin = $4, tempat_lahir = $5, 
-            tanggal_lahir = $6, alamat = $7, tahun_masuk = $8, no_ortu = $9, no_hp = $10, password = $11
-        WHERE id_sekolah = $12 AND nis = $13;
+        SET id_kelas = $1, nama = $2, jenis_kelamin = $3, tempat_lahir = $4, 
+            tanggal_lahir = $5, alamat = $6, tahun_masuk = $7, no_ortu = $8, 
+            no_hp = $9, password = $10
+        WHERE id_sekolah = $11 AND nis = $12;
     `
-    _, err = db.Pool.Exec(
+    log.Printf("Query yang akan dieksekusi: %s", query)
+    log.Printf("Parameter query: id_kelas=%v, nama=%s, jenis_kelamin=%s, tempat_lahir=%s, tanggal_lahir=%v, alamat=%s, tahun_masuk=%d, no_ortu=%s, no_hp=%s, password=%s, id_sekolah=%d, nis=%d",
+        siswa.IDKelas, siswa.Nama, siswa.JenisKelamin, siswa.TempatLahir, siswa.TanggalLahir, siswa.Alamat, siswa.TahunMasuk, siswa.NomerOrtu, siswa.NomerHP, siswa.Password, siswa.IDSekolah, siswa.NIS)
+
+    // Eksekusi query
+    result, err := db.Pool.Exec(
         context.Background(),
         query,
-        siswa.IDKelas, siswa.NIS, siswa.Nama, siswa.JenisKelamin, siswa.TempatLahir,
-        siswa.TanggalLahir, siswa.Alamat, siswa.TahunMasuk, siswa.NomerOrtu, siswa.NomerHP, siswa.Password,
-        siswa.IDSekolah, nis,
+        siswa.IDKelas, siswa.Nama, siswa.JenisKelamin, siswa.TempatLahir,
+        siswa.TanggalLahir, siswa.Alamat, siswa.TahunMasuk, siswa.NomerOrtu,
+        siswa.NomerHP, siswa.Password, siswa.IDSekolah, siswa.NIS,
     )
     if err != nil {
-        log.Printf("Kesalahan saat mengupdate data siswa: %v\n", err)
+        log.Printf("Kesalahan saat mengupdate data siswa: %v", err)
         return c.Status(500).JSON(fiber.Map{"error": "Kesalahan saat mengupdate data siswa"})
+    }
+
+    // Cek apakah ada baris yang diperbarui
+    rowsAffected := result.RowsAffected()
+    log.Printf("Jumlah baris yang diperbarui: %d", rowsAffected)
+    if rowsAffected == 0 {
+        log.Printf("Tidak ada data yang diperbarui. ID Sekolah atau NIS mungkin tidak ditemukan.")
+        return c.Status(404).JSON(fiber.Map{"error": "Siswa tidak ditemukan atau tidak ada perubahan pada data"})
     }
 
     // Berhasil diupdate

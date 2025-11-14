@@ -1,11 +1,16 @@
 package handlers
 
 import (
+	"context"
 	"GI-presensi/db"
 	"github.com/gofiber/fiber/v2"
 	"log"
+	"time"
 	"golang.org/x/crypto/bcrypt"
+	"github.com/golang-jwt/jwt/v4"
 )
+
+var secretKey = []byte("gUerjrEFa5LJrZ6T/bM2LdCffCQtvvxaTXwIXrMhUO0")
 
 // RegisterUser - Mendaftarkan user baru
 func RegisterUser(c *fiber.Ctx) error {
@@ -33,29 +38,44 @@ func RegisterUser(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"status": "success", "message": "User berhasil didaftarkan"})
 }
 
-// LoginUser - Melakukan login
 func LoginUser(c *fiber.Ctx) error {
-	username := c.FormValue("username")
-	email := c.FormValue("email")
-	password := c.FormValue("password")
+    username := c.FormValue("username")
+    email := c.FormValue("email")
+    password := c.FormValue("password")
 
-	var storedPassword string
-	query := "SELECT password FROM users WHERE username = $1 AND email = $2"
+    var storedPassword string
+    var userID int
+    var userRole int
 
-	err := db.Pool.QueryRow(c.Context(), query, username, email).Scan(&storedPassword)
-	if err != nil {
-		log.Printf("Gagal menemukan user: %v", err)
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"status": "error", "message": "Username atau email salah"})
-	}
+    query := "SELECT id, password, id_role FROM users WHERE username = $1 AND email = $2"
+    err := db.Pool.QueryRow(context.Background(), query, username, email).Scan(&userID, &storedPassword, &userRole)
+    if err != nil {
+        log.Printf("Gagal menemukan user: %v", err)
+        return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"status": "error", "message": "Username atau email salah"})
+    }
 
-	// Verifikasi password
-	err = bcrypt.CompareHashAndPassword([]byte(storedPassword), []byte(password))
-	if err != nil {
-		log.Printf("Password salah untuk user %s: %v", username, err)
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"status": "error", "message": "Password salah"})
-	}
+    // Verifikasi password
+    err = bcrypt.CompareHashAndPassword([]byte(storedPassword), []byte(password))
+    if err != nil {
+        log.Printf("Password salah untuk user %s: %v", username, err)
+        return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"status": "error", "message": "Password salah"})
+    }
 
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{"status": "success", "message": "Login berhasil"})
+    // Membuat klaim token dengan 'iat' untuk membuatnya unik
+    claims := jwt.MapClaims{
+        "user_id": userID,
+        "role":    userRole,
+        "exp":     time.Now().Add(time.Hour * 24).Unix(),
+        "iat":     time.Now().Unix(), // 'Issued At' waktu login
+    }
+    token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+    tokenString, err := token.SignedString([]byte(secretKey))
+    if err != nil {
+        log.Printf("Gagal membuat token: %v", err)
+        return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"status": "error", "message": "Gagal membuat token"})
+    }
+
+    return c.Status(fiber.StatusOK).JSON(fiber.Map{"status": "success", "message": "Login berhasil", "token": tokenString})
 }
 
 // UpdateUser - Memperbarui user
